@@ -16,9 +16,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: 构建 dsh-usher
-        run: node packages/dsh-usher/scripts/build.mjs
-      - name: 闸门测试
+      - name: 构建
+        run: |
+          set -euo pipefail
+          node packages/dsh-usher/scripts/build.mjs
+          node packages/dsh-usher-image/scripts/build.mjs
+      - name: 测试
         run: node packages/dsh-usher/test/gate.test.mjs
-      - name: 构建 dsh-usher-image
-        run: node packages/dsh-usher-image/scripts/build.mjs
+      - name: 打 ci 版本号并打包
+        run: |
+          set -euo pipefail
+          for dir in packages/dsh-usher packages/dsh-usher-image; do
+            (cd "$dir" && npm version "$(node -p "require('./package.json').version")-ci.${GITHUB_RUN_NUMBER}" --no-git-tag-version && npm pack)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-usher-ci-${{ github.run_number }}
+          path: packages/*/*.tgz
+          retention-days: 30
