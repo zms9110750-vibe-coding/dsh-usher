@@ -63,7 +63,16 @@ node packages/dsh-usher/scripts/build.mjs
 node packages/dsh-usher/test/gate.test.mjs   # 闸门 + guard 逻辑检查
 ```
 
-CI：`.github/workflows/ci.yml` 在 `master` 与 PR 上构建并跑闸门测试；`.github/workflows/release.yml` 在推送 `v*` tag 时构建、打包并创建 GitHub Release（附件为两个 `.tgz`，正文取 [CHANGELOG.md](CHANGELOG.md)）。
+发布流程四个工作流（`ci` / `dev` / `pre` / `rc`），版本基数取 milestone 标题 `X.Y.Z`：
+
+| 工作流 | 触发 | 行为 |
+| --- | --- | --- |
+| `ci` | push `master` / PR | 构建两个包、跑闸门测试、打 `-ci.<run>` 版本号并打包上传 artifact |
+| `dev` | PR 合并（PR 需带版本 milestone） | 在合并提交打 `vX.Y.Z-dev.N`，两个包改成该版本打包，发预发布 |
+| `pre` | issue 关闭且其 milestone 已完成 | 在 `master` HEAD 打 `vX.Y.Z-pre.N`，两个包打 pre 包，发预发布 |
+| `rc` | milestone 关闭 | 在 `master` HEAD 打 `vX.Y.Z-rc.N`，发 rc 预发布；并创建/更新正式版 `vX.Y.Z` 的**草稿** Release（附件是两个包声明版本的 tgz，正文自动生成），正式版由人手动发布 |
+
+两个包的 `package.json` 版本号要一起改；workflow 打包时会临时 `npm version` 再 `npm pack`，不会提交回仓库。
 
 ## 许可
 
