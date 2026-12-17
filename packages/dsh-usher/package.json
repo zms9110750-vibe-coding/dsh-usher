@@ -1,0 +1,31 @@
+{
+  "name": "dsh-usher",
+  "version": "0.1.0",
+  "description": "主会话只路由：三个预设 + 派发闸门",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib/",
+    "cordis.patch.yml",
+    "README.md",
+    "package.json",
+    "skills/"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.2 <0.3.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}

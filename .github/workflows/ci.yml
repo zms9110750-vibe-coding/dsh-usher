@@ -1,0 +1,24 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 构建 dsh-usher
+        run: node packages/dsh-usher/scripts/build.mjs
+      - name: 闸门测试
+        run: node packages/dsh-usher/test/gate.test.mjs
+      - name: 构建 dsh-usher-image
+        run: node packages/dsh-usher-image/scripts/build.mjs

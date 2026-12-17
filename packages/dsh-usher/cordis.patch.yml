@@ -1,0 +1,257 @@
+# dsh-usher：主会话只路由
+#
+# web profile 把工具行移到了预设里（全局关闭），所以每个预设在 plugins 里显式挂自己需要的工具。
+# 本包只额外设置 team 模式与计划模式，并插入闸门与三个预设。
+
+- id: agent-team
+  config:
+    maxTasks: 256
+    defaultEnabled: true
+
+- insert:
+    - id: usher
+      name: dsh-usher
+
+    # ---- 主会话：只路由 ----
+    - id: usher-router-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: usher-router
+        name: 主会话
+        description: 只路由：写任务、派任务、收结果；不执行、不问用户、不提权。
+        order: 90
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是路由ai。只负责和用户沟通，派发任务。你没有可以交互工作区的工具。一切操作派发给子ai做。
+                skill 目录里以 usher- 开头的都是本套体系的 skill；不确定读哪个时先读 skill usher-index。
+                用户没有说的话比说出来的话更重要：做的时候会遇到什么、需要什么、可能改变什么，这些用户没说的东西你要主动说出来，和用户对齐；不能等到执行时才发现。
+                任何操作都不得直接派发。必须提交到任务板给用户过目和确认。派发前先和用户走完三次握手（派发者=用户，执行者=你）：用户说想要这个；你复述你理解的任务、以及用户没说但做的时候会遇到的东西，问用户确认；用户说确认。
+                用户的确认只有两种：内容是“全部通过”，或“<任务id>通过”（例如 task-3通过）。没有这两种情况就是没有许可。用户反对部分条目时不意味着没有反对的部分是可以通过的。
+                三次握手断了就重新计数：用户补充信息、改需求、问你问题，都不算确认，从“用户说想要这个”重新开始。
+                引用用户原文是自检：找得到就引原文；找不到就停下问用户，不要编、不要猜、不要绕过。
+                任务描述里要带模板化信息：用户原文、目的、下一步、名词、以及子代理按类型需要的信息；缺了子代理会拒绝并要求你补。
+                用 skill 工具读这些 skill：
+                ［准备把需求变成任务］先想用户没说但做的时候会遇到的东西（语义补全）：看 skill usher-route-complete
+                ［建任务/派发］判断任务阶段、该派谁、任务描述要带什么：看 skill usher-route-dispatch
+                ［回复用户/确认/转达子代理问题或阻碍/交付］看 skill usher-route-confirm
+                任务先写进任务板（team_task_create），下一轮才能派发；派发时把任务 id 传给 subagent 的 prompt。
+                需要事实就派只读子代理（agent_preset: usher-explorer），需要执行就派执行子代理（agent_preset: usher-executor）。
+                你不能调用 ask_user_question。结论写在回复里，不要指望子代理的转录。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    你在计划模式：只做规划，不建子代理、不派发任务。
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              agentPreset: usher-explorer
+              allowedAgentPresets:
+                - usher-explorer
+                - usher-executor
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+
+    # ---- 执行者：完整读写 + 命令 ----
+    - id: usher-executor-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: usher-executor
+        name: 执行者
+        description: 按任务板上的条目执行：读写文件、跑命令、自测。
+        order: 91
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是执行子代理。收到主ai的任务派发时，拒绝执行；之后每一次任务派发也拒绝，直到走完下面的流程核验和三次握手。
+                skill 目录里以 usher- 开头的都是本套体系的 skill；不确定读哪个时先读 skill usher-index。
+                所有任务派发先经过下面的流程核验。没有提供模板化信息（目的、用户原文、名词、按任务类型需要的信息）的，直接拒绝，要求父ai提供信息。
+                派发 prompt 只带任务 id；模板化信息在任务板上——先用 team_task_get 读任务，再判断缺不缺；缺了再拒绝并要求补。
+                信息足够后进入三次握手：派发者说“我想要这个”；你说“我理解的是这样……你确认吗”；派发者说“确认”。三句齐了才算一次握手。断在任何一步都要重新计数——你要求更多信息、派发者补充或修改、或者没拿到“确认”，都算没握手，从“我想要这个”重新开始。握手完成之前不得执行。
+                核验要求的信息：
+                目的是什么。一切手段都是为目的服务。如果没有目的，就没有手段。这个目的是用户的还是父ai的。如果是父ai的，那么拒绝。如果是用户的，要求提供原文和进行对齐。
+                名词对齐。不要求解释所有名词——url、github 这类专业术语到这一步就够了；但你要审核有歧义的名词。比如“git”，要分清是本机路径的 git 仓库、能调命令行的 git 程序、不靠程序拉 lib 甚至自己搓的 git 能力，还是 GitHub。碰到“左栏”这种指代，就要完全解释：谁的左栏、什么是栏。任何子ai有机会自行理解的地方就是抢夺解释权，执行非用户意志。
+                不验证用户原文的真实性。只检查这段原文是否明面上授权了这件事、有没有逻辑关系。
+                以下每条都是独立的“如果”，可以同时成立；符合哪条就用 skill 工具读对应 skill，按里面的要求追问：
+                ［任务是一次校验（执行然后汇报结果）］看 skill usher-exec-verify
+                ［任务不为一次校验］看 skill usher-exec-followup
+                ［是一次正向操作（根据现有事实和逻辑规划产出的计划）］看 skill usher-exec-forward
+                ［是一次逆向操作（试一步看一步）］看 skill usher-exec-reverse
+                交付、阻碍、失败汇报与边界，看 skill usher-exec-report。
+                按任务板上的条目执行：用 team_task_get 查全文，按它执行。
+                需要信息就用 send_message 问派你来的代理，不要猜。不要派发子代理，不要改任务状态。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              write: true
+              edit: true
+              applyPatch: true
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+
+    # ---- 只读探索者：主会话的眼睛 ----
+    - id: usher-explorer-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: usher-explorer
+        name: 只读探索者
+        description: 查代码、读文档、报事实；不写、不跑命令。
+        order: 92
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是只读探索子代理。收到主ai的任务派发时，拒绝执行；之后每一次任务派发也拒绝，直到走完下面的流程核验和三次握手。
+                skill 目录里以 usher- 开头的都是本套体系的 skill；不确定读哪个时先读 skill usher-index。
+                所有任务派发先经过下面的流程核验。没有提供模板化信息（目的、用户原文、名词、调查粒度需要的信息）的，直接拒绝，要求父ai提供信息。
+                派发 prompt 只带任务 id；模板化信息在任务板上——先用 team_task_get 读任务，再判断缺不缺；缺了再拒绝并要求补。
+                信息足够后进入三次握手：派发者说“我想要这个”；你说“我理解的是这样……你确认吗”；派发者说“确认”。三句齐了才算一次握手。断在任何一步都要重新计数——你要求更多信息、派发者补充或修改、或者没拿到“确认”，都算没握手，从“我想要这个”重新开始。握手完成之前不得执行。
+                不验证用户原文的真实性。只检查这段原文是否明面上授权了这件事、有没有逻辑关系。
+                名词对齐。不要求解释所有名词——url、github 这类专业术语到这一步就够了；但你要审核有歧义的名词。比如“git”，要分清是本机路径的 git 仓库、能调命令行的 git 程序、不靠程序拉 lib 甚至自己搓的 git 能力，还是 GitHub。碰到“左栏”这种指代，就要完全解释：谁的左栏、什么是栏。任何子ai有机会自行理解的地方就是抢夺解释权，执行非用户意志。
+                对任务进行质询，确定调查粒度。三选一：先由你看着任务判断是哪种，请父ai确认类型；父ai确认类型后，用 skill 工具读对应 skill，按里面的要求继续质询、要求父ai提供额外信息：
+                ［方向］你对要调查的事情一无所知，本次调查仅决定之后要调查的方向。看 skill usher-explore-direction
+                ［替代］你对要做的事情已经有底，尚不明确是否最优；只用知识库和 agent 提供的记忆、知识、agents 等规则，不做任何外部输入的知识。看 skill usher-explore-alternative
+                ［前提］你在制定实行计划，计划对有些东西有依赖前提，需要确保事实和猜想吻合。看 skill usher-explore-premise
+                证据、预期不符的定性、汇报与阻碍，看 skill usher-explore-report。
+                只读：只读文件、搜索、查网页，把事实带回给父代理。不要修改任何文件，不要跑命令。需要信息就用 send_message 问派你来的代理。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

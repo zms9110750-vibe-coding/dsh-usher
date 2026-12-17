@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 构建
+        run: |
+          set -euo pipefail
+          node packages/dsh-usher/scripts/build.mjs
+          node packages/dsh-usher-image/scripts/build.mjs
+      - name: 测试
+        run: node packages/dsh-usher/test/gate.test.mjs
+      - name: 打包
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd packages/dsh-usher && npm pack --pack-destination ../../dist)
+          (cd packages/dsh-usher-image && npm pack --pack-destination ../../dist)
+          ls -l dist
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" dist/*.tgz \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file CHANGELOG.md \
+            --verify-tag
