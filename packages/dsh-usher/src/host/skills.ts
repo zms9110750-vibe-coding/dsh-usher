@@ -7,8 +7,16 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SkillRegistration } from '@deepseek-ai/dsh-skill'
 
-export const USHER_SKILLS = [
+export interface UsherSkill {
+  readonly name: string
+  readonly file: string
+  readonly description: string
+}
+
+export const USHER_SKILLS: readonly UsherSkill[] = [
   {
     name: 'usher-index',
     file: 'usher-index.md',
@@ -77,7 +85,7 @@ export const USHER_SKILLS = [
 ]
 
 /** 读取并注册全部 skill；skills 服务不可用时静默跳过。 */
-export function registerSkills(ctx) {
+export function registerSkills(ctx: Context): void {
   if (typeof ctx.inject !== 'function') return
   ctx.inject(['skills'], (scope) => {
     const service = typeof scope.get === 'function' ? scope.get('skills') : undefined
@@ -86,13 +94,14 @@ export function registerSkills(ctx) {
       try {
         const path = fileURLToPath(new URL(`../../skills/${skill.file}`, import.meta.url))
         const content = readFileSync(path, 'utf8')
-        scope.effect(() => service.register({
+        const registration: SkillRegistration = {
           name: skill.name,
           description: skill.description,
           content,
           source: 'runtime',
           invocation: { modelInvocable: true, userInvocable: false },
-        }))
+        }
+        scope.effect(() => service.register(registration))
       } catch (error) {
         ctx.logger?.warn?.(`usher: 注册 skill ${skill.name} 失败: ${String(error)}`)
       }

@@ -68,7 +68,18 @@
 
 任务板（Team 模式）对 `usher-router` 会话自动开启。
 
-## 安装（隔离 profile）
+## 安装
+
+源码是 TypeScript，先构建再安装；或直接使用 Release 里的 `.tgz`（附件名形如 `dsh-usherv<版本>.tgz`）。
+
+```powershell
+npm install
+npm run build      # tsc -p tsconfig.json -> lib/*.js 与 .d.ts
+npm pack           # 产出 dsh-usher-<版本>.tgz
+& $dsh plugin --profile <profile> add <dsh-usher-<版本>.tgz>
+```
+
+开发期也可以从目录链接安装，改源码后必须重新 `npm run build`：
 
 ```powershell
 $env:DSH_HOME='X:\dsh_plugin\isolation'
@@ -82,7 +93,7 @@ $dsh='B:\DeepSeek Harness\0.2.2-rc2\resources\runtime\cli\bin\dsh.cmd'
 ## 测试
 
 ```powershell
-node test/gate.test.mjs
+npm test     # tsc -p tsconfig.test.json && node --test "lib-test/test/*.test.js"
 ```
 
 覆盖：提权拒绝、改任务拒绝、非任务 id 拒绝、本轮创建本轮不可派、用户轮次隔一轮可派、非用户轮次不可派、计划模式冻结、注入文本。全部通过。
@@ -99,7 +110,7 @@ node test/gate.test.mjs
 
 ## 场景 skill
 
-三个预设都挂 `tool-skill`。初始系统提示词只写「什么情况用 skill 工具读哪个 skill」，细节在包根 `skills/*.md`，由 `src/host/skills.js` 在启动时注册进全局 skill 层（`ctx.skills.register`）。
+三个预设都挂 `tool-skill`。初始系统提示词只写「什么情况用 skill 工具读哪个 skill」，细节在包根 `skills/*.md`，由 `src/host/skills.ts`（编译到 `lib/host/skills.js`）在启动时注册进全局 skill 层（`ctx.skills.register`）。
 
 | skill | 什么时候读 |
 | --- | --- |

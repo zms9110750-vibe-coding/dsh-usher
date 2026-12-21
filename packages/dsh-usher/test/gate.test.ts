@@ -1,53 +1,57 @@
 import assert from 'node:assert/strict'
+import type { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/host/index.js'
 
-const listeners = new Map()
-const guards = []
-const sections = []
-let planState = { active: false }
+type Listener = (...args: any[]) => any
 
-const tasks = new Map()
-const agents = new Map()
+const listeners = new Map<string, Listener[]>()
+const guards: Array<(exec: unknown) => unknown> = []
+const sections: Array<{ text?: unknown }> = []
+const tasks = new Map<string, { id: string; description: string; revision: number }>()
+const agents = new Map<string, { session: { header: { id: string; origin?: string; agentPreset?: string } } }>()
 const rootAgent = { session: { header: { id: 'root-1', agentPreset: 'usher-router' } } }
 agents.set('root-1', rootAgent)
 
 const ctx = {
-  on(event, fn) {
-    if (!listeners.has(event)) listeners.set(event, [])
-    listeners.get(event).push(fn)
+  on(event: string, fn: Listener) {
+    const existing = listeners.get(event)
+    if (existing === undefined) listeners.set(event, [fn])
+    else existing.push(fn)
   },
-  get(service) {
-    if (service === 'planMode') return { get: () => planState }
+  get(service: string): unknown {
     if (service === 'agentTeams') {
       return {
-        getTask: (_root, id) => {
-          if (!tasks.has(id)) throw new Error('not found')
-          return tasks.get(id)
+        getTask: (_root: unknown, id: string) => {
+          const task = tasks.get(id)
+          if (task === undefined) throw new Error('not found')
+          return task
         },
         updateTask: async () => ({ ok: true }),
       }
     }
     if (service === 'subagents') return { rootOf: () => rootAgent }
-    if (service === 'agents') return { get: (id) => agents.get(id) }
+    if (service === 'agents') return { get: (id: string) => agents.get(id) }
     return undefined
   },
   tools: {
-    guard(fn) { guards.push(fn) },
+    guard(fn: (exec: unknown) => unknown) { guards.push(fn) },
     restrict() { return () => {} },
   },
-  systemPrompt: { section(def) { sections.push(def) } },
+  systemPrompt: { section(def: { text?: unknown }) { sections.push(def) } },
   logger: { warn() {} },
 }
 
-apply(ctx)
+apply(ctx as unknown as Context)
 
-const emit = (event, ...args) => {
+const emit = (event: string, ...args: unknown[]) => {
   for (const fn of listeners.get(event) ?? []) fn(...args)
 }
 
-const runPre = async (exec) => {
+const runPre = async (exec: unknown) => {
   let nextCalled = false
-  const decision = await listeners.get('tools/pre-execute')[0](exec, async () => { nextCalled = true; return { kind: 'allow' } })
+  const listener = listeners.get('tools/pre-execute')?.[0]
+  assert.ok(listener !== undefined, 'pre-execute listener must be registered')
+  const decision = await listener(exec, async () => { nextCalled = true; return { kind: 'allow' } })
   return { decision, nextCalled }
 }
 
@@ -115,10 +119,10 @@ assert.ok(typeof guard({ name: 'team_task_update', agent: router, arguments: {} 
   agents.set('child-9', child)
   emit('session/event', child.session, { type: 'turn/start', seq: 1 })
   emit('session/event', child.session, { type: 'user/message', seq: 2, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'task-1' }] } })
-  const text = sections[0].text({ agent: child })
+  const textFn = sections[0].text as (context: { agent: unknown }) => string
+  const text = textFn({ agent: child })
   assert.equal(text, '你是被模板化创建的子代理。task-1 在任务板上的内容为：读 AGENTS.md 前 5 行')
-  assert.equal(sections[0].text({ agent: router }), '')
+  assert.equal(textFn({ agent: router }), '')
 }
 
 console.log('all gate logic checks passed')
-

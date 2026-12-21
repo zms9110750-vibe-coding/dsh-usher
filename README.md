@@ -2,14 +2,14 @@
 
 主会话只路由：主会话只和用户沟通、把任务放上任务板并派发，执行全部交给子代理；子代理先拒绝派发，走完流程核验和三次握手才动手。另附一个独立的跨代理发图插件。
 
-项目包含两个可独立安装的 DSH 插件包，以及设计文档。
+项目包含两个可独立安装的 DSH 插件包，以及设计文档。源码用 TypeScript 开发，构建产物是 `lib/` 下的 JavaScript；打包与发布只带 JS（及 `.d.ts`），不带 TS 源码。
 
 ## 包含
 
-| 包 | 作用 | 产物 | 文档 |
+| 包 | 作用 | Release 附件 | 文档 |
 | --- | --- | --- | --- |
-| `dsh-usher` | 三个预设（`usher-router` / `usher-executor` / `usher-explorer`）+ 派发闸门 + 13 个 `usher-*` skill | `dsh-usher-0.1.0.tgz` | [packages/dsh-usher/README.md](packages/dsh-usher/README.md) |
-| `dsh-usher-image` | 跨代理发图：`send_image` 工具（把本地图片作为消息内容推给同一子代理树上的另一个代理） | `dsh-usher-image-0.1.0.tgz` | [packages/dsh-usher-image/README.md](packages/dsh-usher-image/README.md) |
+| `dsh-usher` | 三个预设（`usher-router` / `usher-executor` / `usher-explorer`）+ 派发闸门 + 13 个 `usher-*` skill | `dsh-usherv<版本>.tgz` | [packages/dsh-usher/README.md](packages/dsh-usher/README.md) |
+| `dsh-usher-image` | 跨代理发图：`send_image` 工具（把本地图片作为消息内容推给同一子代理树上的另一个代理） | `dsh-usher-imagev<版本>.tgz` | [packages/dsh-usher-image/README.md](packages/dsh-usher-image/README.md) |
 
 设计过程与取舍在 [meetings/](meetings/)。
 
@@ -20,12 +20,12 @@
 
 ## 安装（从 Release 产物）
 
-从本仓库的 [Releases](../../releases) 下载两个 `.tgz`，分别装进目标 profile：
+从本仓库的 [Releases](../../releases) 下载两个 `.tgz`（附件名形如 `dsh-usherv<版本>.tgz`、`dsh-usher-imagev<版本>.tgz`），分别装进目标 profile：
 
 ```powershell
 $dsh = '<DSH 安装位置>\resources\runtime\cli\bin\dsh.cmd'
-& $dsh plugin --profile <profile> add <dsh-usher-0.1.0.tgz 路径>
-& $dsh plugin --profile <profile> add <dsh-usher-image-0.1.0.tgz 路径>
+& $dsh plugin --profile <profile> add <dsh-usherv<版本>.tgz 路径>
+& $dsh plugin --profile <profile> add <dsh-usher-imagev<版本>.tgz 路径>
 & $dsh --profile <profile> --no-open
 ```
 
@@ -33,14 +33,21 @@ $dsh = '<DSH 安装位置>\resources\runtime\cli\bin\dsh.cmd'
 
 ## 从源码构建
 
-`lib/` 不入库。每个包各有一个无依赖的构建脚本（复制 `src/` 到 `lib/`）：
+`lib/` 不入库，两个包都是 TypeScript + `tsc`：
 
 ```powershell
-node packages/dsh-usher/scripts/build.mjs
-node packages/dsh-usher-image/scripts/build.mjs
+cd packages/dsh-usher
+npm install
+npm run build      # tsc -p tsconfig.json，产出 lib/*.js 与 .d.ts
+npm pack           # 产出 dsh-usher-<版本>.tgz
+
+cd ../dsh-usher-image
+npm install
+npm run build
+npm pack
 ```
 
-之后可以 `npm pack`（在包目录里），或者用 `dsh plugin add link:<本目录>\packages\dsh-usher` 做开发期链接安装。开发期联调建议先装进隔离 `DSH_HOME`，不要直接动正式 profile。
+开发期也可以不打包，直接 `dsh plugin --profile <profile> add 'link:<本目录>\packages\dsh-usher'`（改完源码先 `npm run build`）。开发期联调建议先装进隔离 `DSH_HOME`，不要直接动正式 profile。
 
 ## 怎么用（一句话版）
 
@@ -58,21 +65,31 @@ node packages/dsh-usher-image/scripts/build.mjs
 
 ## 开发与测试
 
+开发语言是 TypeScript（`tsconfig.json` 输出到 `lib/`，`tsconfig.test.json` 输出到 `lib-test/`，两者都不入库）：
+
 ```powershell
-node packages/dsh-usher/scripts/build.mjs
-node packages/dsh-usher/test/gate.test.mjs   # 闸门 + guard 逻辑检查
+cd packages/dsh-usher
+npm install
+npm run typecheck
+npm run build
+npm test            # tsc -p tsconfig.test.json && node --test "lib-test/test/*.test.js"
+
+cd ../dsh-usher-image
+npm install
+npm run typecheck
+npm run build
 ```
 
-发布流程四个工作流（`ci` / `dev` / `pre` / `rc`），版本基数取 milestone 标题 `X.Y.Z`：
+CI 与发布调用组织共享工作流（[zms9110750-vibe-coding/.github](https://github.com/zms9110750-vibe-coding/.github)）：`.github/workflows/{ci,dev,pre,rc}.yml` 是调用方，参数固定为 `language: ts`、两个包的路径（`packages/dsh-usher/package.json`、`packages/dsh-usher-image/package.json`）。`ci` 模板同时跑 `compile-check`（`typecheck` + `build`）和独立 `test`；`dev` / `pre` / `rc` 由共享流水线发现、打包并发布，版本来源按 GitHub 里程碑或 label 判定（见组织仓库 [docs/版本.md](https://github.com/zms9110750-vibe-coding/.github/blob/main/docs/版本.md)）。
 
-| 工作流 | 触发 | 行为 |
+| 阶段 | 触发 | 产物 |
 | --- | --- | --- |
-| `ci` | push `master` / PR | 构建两个包、跑闸门测试、打 `-ci.<run>` 版本号并打包上传 artifact |
-| `dev` | PR 合并（PR 需带版本 milestone） | 在合并提交打 `vX.Y.Z-dev.N`，两个包改成该版本打包，发预发布 |
-| `pre` | issue 关闭且其 milestone 已完成 | 在 `master` HEAD 打 `vX.Y.Z-pre.N`，两个包打 pre 包，发预发布 |
-| `rc` | milestone 关闭 | 在 `master` HEAD 打 `vX.Y.Z-rc.N`，发 rc 预发布；并创建/更新正式版 `vX.Y.Z` 的**草稿** Release（附件是两个包声明版本的 tgz，正文自动生成），正式版由人手动发布 |
+| `ci` | 任意 PR 合并 | Actions artifact（90 天），版本 `<版本>-ci.<run>` |
+| `dev` | 带版本作用对象的 PR 合并 | dev 预览发布，版本 `<版本>-dev.<序号>` |
+| `pre` | 带版本作用对象且里程碑进度已满的 issue 关闭 | pre 预览发布，版本 `<版本>-pre.<序号>` |
+| `rc` | 名字符合版本作用对象的里程碑关闭 | rc 预览发布 + 正式版 `v<版本>` 草稿；正式版只能手动发布草稿 |
 
-两个包的 `package.json` 版本号要一起改；workflow 打包时会临时 `npm version` 再 `npm pack`，不会提交回仓库。
+版本作用对象：里程碑名字（或 PR/issue 的 label）是 `SemVer`、`release` 或有效版本字符串。有效版本字符串（例如里程碑 `0.1.0`）会把两个包一起发布、用同一个版本；`release` / `SemVer` 按项目独立发布。插件不是标准库，通常用版本字符串或 `release`。正式版草稿带 `<!-- org-dotgithub:release-draft -->` 标记。
 
 ## 许可
 
