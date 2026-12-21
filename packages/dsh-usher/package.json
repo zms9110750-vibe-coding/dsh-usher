@@ -2,18 +2,22 @@
   "name": "dsh-usher",
   "version": "0.1.0",
   "description": "主会话只路由：三个预设 + 派发闸门",
+  "private": true,
   "type": "module",
   "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
   "exports": {
-    ".": "./lib/index.js",
-    "./package.json": "./package.json",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
   },
   "files": [
-    "lib/",
+    "lib",
     "cordis.patch.yml",
     "README.md",
-    "package.json",
     "skills/"
   ],
   "engines": {
@@ -26,6 +30,22 @@
   },
   "license": "MIT",
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json && node --test \"lib-test/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-agent": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-agent-team": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-plan-mode": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-skill": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-subagent": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.2",
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
   }
 }

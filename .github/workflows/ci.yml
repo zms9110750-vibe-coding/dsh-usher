@@ -1,36 +1,76 @@
-name: ci
+# CI：PR 门禁 + PR 合并后的 ci 产物。调用组织共享工作流（zms9110750-vibe-coding/.github）。
+#
+# 参数：开发语言 ts（源码 TS，打包产物为 lib/ 下的 JS）；两个包一起发现、检查、测试与打包。
+# 分支保护/规则集：把作业 compile-check 设为 required status check（仓库管理员设置）。
+
+name: CI
 
 on:
-  push:
-    branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  # 合并前编译门禁。测试由独立 test 作业处理，不影响这个必需状态检查。
+  compile-check:
+    name: compile-check
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          node-version: 24
-      - name: 构建
-        run: |
-          set -euo pipefail
-          node packages/dsh-usher/scripts/build.mjs
-          node packages/dsh-usher-image/scripts/build.mjs
-      - name: 测试
-        run: node packages/dsh-usher/test/gate.test.mjs
-      - name: 打 ci 版本号并打包
-        run: |
-          set -euo pipefail
-          for dir in packages/dsh-usher packages/dsh-usher-image; do
-            (cd "$dir" && npm version "$(node -p "require('./package.json').version")-ci.${GITHUB_RUN_NUMBER}" --no-git-tag-version && npm pack)
-          done
-      - uses: actions/upload-artifact@v4
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Compile check
+        uses: zms9110750-vibe-coding/.github/actions/compile@main
         with:
-          name: dsh-usher-ci-${{ github.run_number }}
-          path: packages/*/*.tgz
-          retention-days: 30
+          language: ts
+          paths: '["packages/dsh-usher/package.json","packages/dsh-usher-image/package.json"]'
+
+  # 独立测试流程：不参与 compile-check 必需状态检查，也不改变编译门禁结果。
+  test:
+    name: test
+    if: ${{ github.event.action != 'closed' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Run tests
+        uses: zms9110750-vibe-coding/.github/actions/test@main
+        with:
+          language: ts
+          paths: '["packages/dsh-usher/package.json","packages/dsh-usher-image/package.json"]'
+
+  # PR 合并后触发 ci：使用项目元数据版本并上传 Actions artifact（保留 90 天）。
+  ci:
+    name: ci
+    if: ${{ github.event.action == 'closed' && github.event.pull_request.merged == true }}
+    permissions:
+      contents: write
+      actions: write
+      issues: write
+    uses: zms9110750-vibe-coding/.github/.github/workflows/pipeline.yml@main
+    with:
+      stage: ci
+      language: ts
+      paths: '["packages/dsh-usher/package.json","packages/dsh-usher-image/package.json"]'
+      mode: runtime-dependent
+      platforms: '[]'
+      semver: false
+      version-source: auto
+      version: ''
+      version-metadata: ''

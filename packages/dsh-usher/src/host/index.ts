@@ -10,6 +10,15 @@
  * 不拦截 shell、不拦文件改动、不做回执。
  */
 
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { TeamTaskId } from '@deepseek-ai/dsh-agent-team'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-plan-mode'
+import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { registerSkills } from './skills.js'
 
 export const name = 'usher'
@@ -27,38 +36,54 @@ const USHER_PRESETS = new Set([ROUTER_PRESET, EXECUTOR_PRESET, EXPLORER_PRESET])
 const MUTATE_TOOLS = ['team_task_update']
 const PLUGIN_TOOLS = ['plugin_manager', 'plugin_market']
 
-function presetOf(agent) {
+interface TurnState {
+  seq: number
+  byUser: boolean
+}
+
+interface SessionState {
+  turn: TurnState | null
+  tasks: Map<string, number>
+  planActive: boolean
+}
+
+interface ChildBinding {
+  taskId: string
+  text: string
+}
+
+function presetOf(agent: Agent | undefined): string | undefined {
   const value = agent?.session?.header?.agentPreset
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-function denyFor(preset) {
-  if (!USHER_PRESETS.has(preset)) return undefined
+function denyFor(preset: string | undefined): string[] | undefined {
+  if (preset === undefined || !USHER_PRESETS.has(preset)) return undefined
   return [...MUTATE_TOOLS, ...PLUGIN_TOOLS]
 }
 
-function deny(reason) {
+function deny(reason: string): PreToolDecision {
   return { kind: 'deny', reason }
 }
 
-/**
- * @param {import('@deepseek-ai/cordis').Context} ctx
- */
-export function apply(ctx) {
+function argsOf(exec: Readonly<ToolExecution>): Record<string, unknown> {
+  const raw = exec.arguments
+  return typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+}
+
+export function apply(ctx: Context): void {
   // 可选服务要现取：插件 apply 时它们可能还没挂载。每次调用都重新 ctx.get。
   const teams = () => ctx.get('agentTeams')
   const subs = () => ctx.get('subagents')
   const agents = () => ctx.get('agents')
   const agentPresets = () => ctx.get('agentPresets')
 
-  /** @type {Map<string, { turn: { seq: number, byUser: boolean } | null, tasks: Map<string, number>, planActive: boolean }>} */
-  const sessions = new Map()
-  /** @type {Map<string, { taskId: string, text: string }>} */
-  const childTasks = new Map()
+  const sessions = new Map<string, SessionState>()
+  const childTasks = new Map<string, ChildBinding>()
   /** 已经补过 Team 模式的主会话。 */
-  const teamEnsured = new Set()
+  const teamEnsured = new Set<string>()
 
-  const stateOf = (id) => {
+  const stateOf = (id: string): SessionState => {
     let state = sessions.get(id)
     if (state === undefined) {
       state = { turn: null, tasks: new Map(), planActive: false }
@@ -69,7 +94,7 @@ export function apply(ctx) {
 
   // usher 会话必须开着 Team 模式，任务板工具才会出现。
   // defaultEnabled 只覆盖新启动的会话；复用旧空白会话时不会触发，所以在预设被选中时补一次。
-  const ensureTeam = (agent) => {
+  const ensureTeam = (agent: Agent): void => {
     const t = teams()
     const s = subs()
     if (t === undefined || s === undefined) return
@@ -83,7 +108,8 @@ export function apply(ctx) {
     }
   }
 
-  const presetFor = (agent) => {
+  const presetFor = (agent: Agent | undefined): string | undefined => {
+    if (agent === undefined) return undefined
     const direct = presetOf(agent)
     if (direct !== undefined) return direct
     try {
@@ -97,7 +123,7 @@ export function apply(ctx) {
     const preset = presetFor(agent)
     if (preset === ROUTER_PRESET) ensureTeam(agent)
     const denyList = denyFor(preset)
-    if (denyList === undefined) return
+    if (denyList === undefined) return undefined
     agent.ctx.effect(() => {
       // restrict 只接受当前 profile 里真实注册的全局工具；插件管理工具在 Web profile 里不注册。
       try {
@@ -106,10 +132,11 @@ export function apply(ctx) {
         try {
           return agent.ctx.tools.restrict({ deny: ['team_task_update'] })
         } catch {
-          return undefined
+          return () => {}
         }
       }
     })
+    return undefined
   })
 
   ctx.on('agent-preset/selected', (sessionId, preset) => {
@@ -119,9 +146,9 @@ export function apply(ctx) {
   })
 
   // 子代理初始化消息里带任务 id：记下任务内容，并把任务改派给它。
-  const bindChild = (session, messageText) => {
-    const childId = session?.header?.id
-    if (childId === undefined || childTasks.has(childId)) return
+  const bindChild = (session: Session, messageText: string): void => {
+    const childId = session.header.id
+    if (childTasks.has(childId)) return
     if (session.header.origin !== 'subagent') return
     const t = teams()
     const s = subs()
@@ -132,26 +159,28 @@ export function apply(ctx) {
     const taskId = match[1]
     const agent = a.get(childId)
     if (agent === undefined) return
-    let root
+    let root: Agent | undefined
     try {
       root = s.rootOf(agent)
     } catch {
-      return
+      root = undefined
     }
+    if (root === undefined) return
     let task
     try {
-      task = t.getTask(root, taskId)
+      task = t.getTask(root, taskId as TeamTaskId)
     } catch {
-      return
+      task = undefined
     }
-    const text = typeof task?.description === 'string' ? task.description : ''
+    if (task === undefined) return
+    const text = typeof task.description === 'string' ? task.description : ''
     childTasks.set(childId, { taskId, text })
-    Promise.resolve(t.updateTask(root, {
-      taskId,
+    t.updateTask(root, {
+      taskId: taskId as TeamTaskId,
       expectedRevision: task.revision,
       action: 'reassign',
       owner: childId,
-    })).catch((error) => ctx.logger?.warn?.(`usher: 改派 ${taskId} 失败: ${String(error)}`))
+    }).catch((error) => ctx.logger?.warn?.(`usher: 改派 ${taskId} 失败: ${String(error)}`))
   }
 
   ctx.on('session/event', (session, event) => {
@@ -165,12 +194,12 @@ export function apply(ctx) {
         break
       case 'user/message': {
         const message = event.data
-        if (message?.source?.kind === 'user' && state.turn !== null) {
+        if (message.source.kind === 'user' && state.turn !== null) {
           state.turn.byUser = true
         }
         if (session.header.origin === 'subagent') {
-          const text = (message?.content ?? [])
-            .filter(block => block?.type === 'text')
+          const text = message.content
+            .filter(block => block.type === 'text')
             .map(block => block.text)
             .join('\n')
           bindChild(session, text)
@@ -178,16 +207,16 @@ export function apply(ctx) {
         break
       }
       case 'team/task': {
-        const task = event.data?.task
-        if (typeof task?.id === 'string') state.tasks.set(task.id, event.seq)
+        const task = event.data.task
+        if (typeof task.id === 'string') state.tasks.set(task.id, event.seq)
         break
       }
       case 'plan/mode': {
-        state.planActive = event.data?.active === true
+        state.planActive = event.data.active === true
         break
       }
       case 'agent-preset/selected': {
-        if (event.data?.agentPreset !== ROUTER_PRESET) break
+        if (event.data.agentPreset !== ROUTER_PRESET) break
         if (session.header.origin === 'subagent') break
         const id = session.header.id
         if (teamEnsured.has(id)) break
@@ -209,15 +238,16 @@ export function apply(ctx) {
   // 派发前校验：任务 id、用户轮次、隔一轮、计划模式。
   ctx.on('tools/pre-execute', async (exec, next) => {
     const preset = presetFor(exec.agent)
-    if (USHER_PRESETS.has(preset) && (exec.arguments?.sandbox_permissions !== undefined || exec.arguments?.justification !== undefined)) {
+    const args = argsOf(exec)
+    if (USHER_PRESETS.has(preset ?? '') && (args['sandbox_permissions'] !== undefined || args['justification'] !== undefined)) {
       return deny('本预设不提权：不能使用 sandbox_permissions。')
     }
     if (!CREATE_TOOLS.has(exec.name)) return next()
     const agent = exec.agent
     if (agent === undefined) return next()
-    if (presetFor(agent) !== ROUTER_PRESET) return next()
+    if (preset !== ROUTER_PRESET) return next()
 
-    const raw = exec.arguments?.prompt
+    const raw = args['prompt']
     const prompt = typeof raw === 'string' ? raw.trim() : ''
     const match = TASK_ID.exec(prompt)
     if (match === null) {
@@ -230,20 +260,21 @@ export function apply(ctx) {
     if (t === undefined || s === undefined) {
       return deny('任务板服务不可用。')
     }
-    let root
+    let root: Agent | undefined
     try {
       root = s.rootOf(agent)
     } catch {
-      return deny('当前没有可用的任务树。')
+      root = undefined
     }
+    if (root === undefined) return deny('当前没有可用的任务树。')
     try {
-      t.getTask(root, taskId)
+      t.getTask(root, taskId as TeamTaskId)
     } catch {
       return deny(`任务板上没有 ${taskId}。`)
     }
 
     const state = stateOf(agent.session.header.id)
-    if (state.planActive === true) return deny('计划模式中：先退出计划模式再派发。')
+    if (state.planActive) return deny('计划模式中：先退出计划模式再派发。')
     if (state.turn === null) return deny('派发必须发生在用户消息启动的轮次里。')
     if (state.turn.byUser !== true) {
       return deny('当前轮次不是用户消息启动的：目标驱动、注入、子代理启动的轮次不能派发。')
@@ -259,10 +290,11 @@ export function apply(ctx) {
   ctx.tools.guard((exec) => {
     const preset = presetFor(exec.agent)
     const denyList = denyFor(preset)
-    if (denyList?.includes(exec.name)) {
+    if (denyList !== undefined && denyList.includes(exec.name)) {
       return `工具 ${exec.name} 在 ${preset} 预设里被禁用。`
     }
-    if (USHER_PRESETS.has(preset) && (exec.arguments?.sandbox_permissions !== undefined || exec.arguments?.justification !== undefined)) {
+    const args = argsOf(exec)
+    if (USHER_PRESETS.has(preset ?? '') && (args['sandbox_permissions'] !== undefined || args['justification'] !== undefined)) {
       return '本预设不提权：不能使用 sandbox_permissions。'
     }
     return undefined

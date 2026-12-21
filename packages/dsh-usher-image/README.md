@@ -14,6 +14,17 @@
 
 ## 安装
 
+源码是 TypeScript，先构建再安装；或直接使用 Release 里的 `.tgz`（附件名形如 `dsh-usher-imagev<版本>.tgz`）。
+
+```powershell
+npm install
+npm run build      # tsc -p tsconfig.json -> lib/*.js 与 .d.ts
+npm pack           # 产出 dsh-usher-image-<版本>.tgz
+& $dsh plugin --profile <profile> add <dsh-usher-image-<版本>.tgz>
+```
+
+开发期也可以从目录链接安装，改源码后必须重新 `npm run build`：
+
 ```powershell
 $env:DSH_HOME='X:\dsh_plugin\isolation'
 $dsh='B:\DeepSeek Harness\0.2.2-rc2\resources\runtime\cli\bin\dsh.cmd'
