@@ -91,6 +91,14 @@ CI 与发布调用组织共享工作流（[zms9110750-vibe-coding/.github](https
 
 版本作用对象：里程碑名字（或 PR/issue 的 label）是 `SemVer`、`release` 或有效版本字符串。有效版本字符串（例如里程碑 `0.1.0`）会把两个包一起发布、用同一个版本；`release` / `SemVer` 按项目独立发布。插件不是标准库，通常用版本字符串或 `release`。正式版草稿带 `<!-- org-dotgithub:release-draft -->` 标记。
 
+### 手动触发（测试 / 应急）
+
+Actions 里选中 **manual** → Run workflow，可手动选择 `stage`（`ci` / `dev` / `pre` / `rc`）并调用共享 pipeline（模板来自组织仓库 `workflow-templates/manual.yml`）：
+
+- 默认参数已按本仓库配好：`language: ts`、两个包路径、`version: 0.1.0`、`runtime-dependent`、`semver: false`；`version-source: auto` 会把 `0.1.0` 判为直接版本（两个包一起发布、同一版本）。
+- `ci` 用项目元数据版本；`dev` / `pre` / `rc` 用 `version`（或显式 `version-source`）；手动 `pre` 不校验里程碑。
+- 手动触发会创建真实的预览 Release / tag（`rc` 还会创建正式版草稿），点之前确认要发的版本。
+- 正常发布仍走 `dev` / `pre` / `rc` 的事件流程（PR 合并 / issue 关闭 / 里程碑关闭）。
 ## 许可
 
 [MIT](LICENSE)
